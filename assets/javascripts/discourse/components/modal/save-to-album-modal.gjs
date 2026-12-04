@@ -1,5 +1,6 @@
 import Component from "@glimmer/component";
 import { tracked } from "@glimmer/tracking";
+import { on } from "@ember/modifier";
 import { action } from "@ember/object";
 import { service } from "@ember/service";
 import DButton from "discourse/components/d-button";
@@ -59,6 +60,20 @@ export default class SaveToAlbumModal extends Component {
     });
   }
 
+  get createInlineDisabled() {
+    return !this.newAlbumName || !this.newAlbumName.trim();
+  }
+
+  get saveDisabled() {
+    return this.isSaving || !this.selectedAlbumId;
+  }
+
+  get saveButtonLabel() {
+    return this.isSaving
+      ? "image_album.save_modal.saving"
+      : "image_album.save_modal.save_button";
+  }
+
   async checkExisting() {
     this.isCheckingExisting = true;
     try {
@@ -106,7 +121,8 @@ export default class SaveToAlbumModal extends Component {
   }
 
   @action
-  toggleCreateInline() {
+  toggleCreateInline(e) {
+    e?.preventDefault?.();
     this.isCreatingInline = !this.isCreatingInline;
   }
 
@@ -222,7 +238,7 @@ export default class SaveToAlbumModal extends Component {
                 <DButton
                   @label="image_album.modal.create"
                   @action={{this.createAlbumInline}}
-                  @disabled={{not this.newAlbumName}}
+                  @disabled={{this.createInlineDisabled}}
                   class="btn-primary btn-small"
                 />
                 <DButton
@@ -261,9 +277,9 @@ export default class SaveToAlbumModal extends Component {
 
       <:footer>
         <DButton
-          @label={{if this.isSaving "image_album.save_modal.saving" "image_album.save_modal.save_button"}}
+          @label={{this.saveButtonLabel}}
           @action={{this.savePhoto}}
-          @disabled={{or this.isSaving (not this.selectedAlbumId)}}
+          @disabled={{this.saveDisabled}}
           class="btn-primary"
         />
         <DButton

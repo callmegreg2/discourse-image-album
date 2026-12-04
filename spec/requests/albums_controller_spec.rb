@@ -65,14 +65,32 @@ RSpec.describe DiscourseImageAlbum::AlbumsController, type: :request do
     end
   end
 
-  describe "GET /image-album/albums/:id/download" do
-    it "blocks download when album exceeds maximum export capacity" do
+  describe "ZIP export prepare & download" do
+    it "blocks prepare-download when album exceeds maximum export capacity" do
       sign_in(user)
       album = DiscourseImageAlbum::ImageAlbum.create!(user: user, name: "Huge Album")
       album.update_columns(images_count: 501)
 
-      get "/image-album/albums/#{album.id}/download"
+      post "/image-album/albums/#{album.id}/prepare-download.json"
       expect(response.status).to eq(400)
+    end
+
+    it "rejects direct GET download without a valid prepare-download token" do
+      sign_in(user)
+      album = DiscourseImageAlbum::ImageAlbum.create!(user: user, name: "My Album")
+
+      get "/image-album/albums/#{album.id}/download"
+      expect(response.status).to eq(403)
+    end
+
+    it "respects explicit Always Deny download override even for staff" do
+      mod = Fabricate(:moderator)
+      DiscourseImageAlbum::ImageAlbumUserOverride.create!(user: mod, can_download_zip: false)
+      album = DiscourseImageAlbum::ImageAlbum.create!(user: mod, name: "Mod Album")
+
+      sign_in(mod)
+      post "/image-album/albums/#{album.id}/prepare-download.json"
+      expect(response.status).to eq(403)
     end
   end
 

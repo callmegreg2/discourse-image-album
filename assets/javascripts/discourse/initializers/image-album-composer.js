@@ -65,7 +65,9 @@ export default {
                     .map(
                       (item) =>
                         item.markdown_syntax ||
-                        (item.url ? `![${item.title || "image"}](${item.url})` : "")
+                        (item.url
+                          ? `![${(item.title || "image").replace(/[\[\]]/g, "")}](${item.url.replace(/\s+/g, "%20")})`
+                          : "")
                     )
                     .filter(Boolean)
                     .join("\n\n");
@@ -76,6 +78,18 @@ export default {
                       try {
                         toolbarEvent.addText("\n" + markdownSnippets + "\n");
                         inserted = true;
+                      } catch (e) {
+                        // Fallback below
+                      }
+                    }
+
+                    if (!inserted) {
+                      try {
+                        const appEvents = api.container.lookup("service:app-events");
+                        if (appEvents) {
+                          appEvents.trigger("composer:insert-block", markdownSnippets);
+                          inserted = true;
+                        }
                       } catch (e) {
                         // Fallback below
                       }
@@ -95,18 +109,6 @@ export default {
                           model.reply =
                             (current ? current + "\n\n" : "") + markdownSnippets + "\n";
                         }
-                        inserted = true;
-                      }
-                    }
-
-                    if (!inserted) {
-                      try {
-                        const appEvents = api.container.lookup("service:app-events");
-                        if (appEvents) {
-                          appEvents.trigger("composer:insert-block", markdownSnippets);
-                        }
-                      } catch (e) {
-                        // ignore
                       }
                     }
                   }
@@ -138,7 +140,7 @@ export default {
           }
         }
 
-        // DOM safeguard: move button next to emoji button in DOM once rendered
+        // DOM safeguard: move button next to emoji button only when misaligned
         if (typeof requestAnimationFrame === "function") {
           requestAnimationFrame(() => {
             const emojiBtn = document.querySelector(
@@ -147,7 +149,13 @@ export default {
             const albumBtn = document.querySelector(
               ".d-editor-button-bar .image-album-composer-btn, .d-editor-button-bar button[data-format='image_album_saved_photos']"
             );
-            if (emojiBtn && albumBtn && emojiBtn.parentNode) {
+            if (
+              emojiBtn &&
+              albumBtn &&
+              emojiBtn.parentNode &&
+              albumBtn.parentNode === emojiBtn.parentNode &&
+              albumBtn.previousElementSibling !== emojiBtn
+            ) {
               emojiBtn.parentNode.insertBefore(albumBtn, emojiBtn.nextSibling);
             }
           });

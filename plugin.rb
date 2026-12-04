@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 # name: discourse-image-album
 # about: Personal photo album system for Discourse users with sub-albums, composer integration, 1-click photo saving, bulk management, and comprehensive admin quotas.
-# version: 0.1.14-alpha
+# version: 0.1.15-alpha
 # authors: AI Assistant & callmegreg2
 # url: https://github.com/callmegreg2/discourse-image-album
 # required_version: 2.7.0
@@ -30,6 +30,7 @@ register_svg_icon "circle-info"
 
 after_initialize do
   require_relative "lib/discourse_image_album/engine"
+  require_relative "lib/discourse_image_album/access_control"
   require_relative "lib/discourse_image_album/quota_calculator"
   require_relative "lib/discourse_image_album/zip_exporter"
   require_relative "app/models/discourse_image_album/image_album"
@@ -48,7 +49,7 @@ after_initialize do
   end
 
   add_to_serializer(:current_user, :can_use_image_albums) do
-    return false unless SiteSetting.image_album_enabled
+    return false unless object && SiteSetting.image_album_enabled
     ::DiscourseImageAlbum::QuotaCalculator.for_user(object).can_use_albums?
   end
 

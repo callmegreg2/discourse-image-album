@@ -13,6 +13,9 @@ module ::DiscourseImageAlbum
     validates :album_id, presence: true
     validates :user_id, presence: true
     validate :validate_image_source
+    validate :validate_album_ownership
+    validate :validate_external_hotlink_setting, on: :create
+    validate :validate_urls
     validate :validate_album_capacity, on: :create
     validate :validate_user_quota, on: :create
 
@@ -32,7 +35,7 @@ module ::DiscourseImageAlbum
     def thumb_url
       @_cooked_thumb_url ||= begin
         if upload.present?
-          best_opt = find_best_optimized_image
+          best_opt = find_existing_optimized_image
           raw_thumb = best_opt&.url.presence || thumbnail_url.presence || upload.url
           self.class.cook_url(raw_thumb, upload: upload)
         elsif thumbnail_url.present?
@@ -43,20 +46,27 @@ module ::DiscourseImageAlbum
       end
     end
 
-    def find_best_optimized_image
+    # Read-only lookup used during GET serialization; never triggers synchronous resizing or S3 writes
+    def find_existing_optimized_image
       return nil unless upload.present?
       return @_best_optimized if defined?(@_best_optimized)
 
-      # 1. Look for existing optimized versions on the upload
       opts = upload.optimized_images.to_a
       if opts.any?
-        # Target thumbnail width between 180px and 700px
         suitable = opts.select { |oi| oi.width.to_i >= 180 }
         @_best_optimized = suitable.min_by { |oi| oi.width.to_i } || opts.max_by { |oi| oi.width.to_i }
-        return @_best_optimized
+      else
+        @_best_optimized = nil
       end
+      @_best_optimized
+    end
 
-      # 2. Try creating or fetching an optimized thumbnail via Discourse
+    # Used once at item creation time to ensure a thumbnail exists when available
+    def find_best_optimized_image
+      existing = find_existing_optimized_image
+      return existing if existing.present?
+      return nil unless upload.present?
+
       @_best_optimized = begin
         if upload.respond_to?(:get_optimized_image)
           upload.get_optimized_image(400, 400)
@@ -133,14 +143,15 @@ module ::DiscourseImageAlbum
 
     def markdown_syntax
       title_part = title.presence || original_filename.presence || "image"
-      title_escaped = title_part.gsub(/[\[\]]/, "")
+      title_escaped = AccessControl.sanitize_markdown_text(title_part).presence || "image"
 
       if upload.present?
-        short_url = upload.short_url.presence || upload.url
+        short_url = upload.short_url.presence || AccessControl.sanitize_markdown_url(upload.url)
         dim = (width.present? && height.present? && width > 0 && height > 0) ? "|#{width}x#{height}" : ""
         "![#{title_escaped}#{dim}](#{short_url})"
       elsif image_url.present?
-        "![#{title_escaped}](#{image_url})"
+        safe_url = AccessControl.sanitize_markdown_url(image_url)
+        "![#{title_escaped}](#{safe_url})"
       else
         ""
       end
@@ -169,21 +180,51 @@ module ::DiscourseImageAlbum
       end
     end
 
-    def validate_album_capacity
-      return if album.blank? || user&.admin?
+    def validate_album_ownership
+      if album.present? && user_id.present? && album.user_id != user_id
+        errors.add(:album_id, I18n.t("discourse_image_album.errors.target_album_invalid"))
+      end
+    end
 
-      quota = QuotaCalculator.for_user(user)
+    def validate_external_hotlink_setting
+      if upload_id.blank? && image_url.present? && !SiteSetting.image_album_allow_external_hotlinks
+        errors.add(:base, I18n.t("discourse_image_album.errors.external_hotlinks_disabled"))
+      end
+    end
+
+    def validate_urls
+      if upload_id.blank? && image_url.present?
+        unless AccessControl.valid_external_image_url?(image_url)
+          errors.add(:image_url, I18n.t("discourse_image_album.errors.invalid_image_url"))
+        end
+      elsif image_url.present? && image_url.to_s.length > AccessControl::MAX_URL_LENGTH
+        errors.add(:image_url, I18n.t("discourse_image_album.errors.invalid_image_url"))
+      end
+
+      if thumbnail_url.present? && !AccessControl.valid_thumbnail_url?(thumbnail_url)
+        errors.add(:thumbnail_url, I18n.t("discourse_image_album.errors.invalid_image_url"))
+      end
+    end
+
+    def validate_album_capacity
+      owner = album&.user || user
+      return if album.blank? || owner&.admin?
+
+      quota = QuotaCalculator.for_user(owner)
       unless quota.album_has_capacity?(album, 1)
         errors.add(:base, I18n.t("discourse_image_album.errors.album_quota_exceeded", limit: quota.max_images_per_album))
       end
     end
 
     def validate_user_quota
-      return if user.blank? || user.admin?
+      owner = user || album&.user
+      return if owner.blank? || owner.admin?
 
-      quota = QuotaCalculator.for_user(user)
-      unless quota.can_add_images?(1)
-        if quota.max_disk_mb > 0 && quota.current_mb_used >= quota.max_disk_mb
+      quota = QuotaCalculator.for_user(owner)
+      incoming = filesize.to_i
+      unless quota.can_add_images?(1, additional_bytes: incoming)
+        max_bytes = quota.max_disk_mb * 1024 * 1024
+        if quota.max_disk_mb > 0 && (quota.current_bytes_used + incoming) > max_bytes
           errors.add(:base, I18n.t("discourse_image_album.errors.disk_quota_exceeded", limit: quota.max_disk_mb))
         else
           errors.add(:base, I18n.t("discourse_image_album.errors.user_quota_exceeded", limit: quota.max_images))

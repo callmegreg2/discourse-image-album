@@ -44,6 +44,16 @@ export default {
             return;
           }
 
+          // Skip raw images inside lightboxes, image grids, oneboxes, or already-wrapped spans
+          if (container.tagName === "IMG") {
+            if (
+              img.closest(".lightbox-wrapper, .d-image-grid, .onebox, .onebox-body, .image-album-wrapped, a.lightbox") ||
+              img.parentElement?.querySelector(":scope > .image-album-save-btn")
+            ) {
+              return;
+            }
+          }
+
           // Skip tiny images, emojis, and avatars
           if (
             img.classList.contains("avatar") ||
@@ -101,6 +111,7 @@ export default {
           } else {
             // Standalone image: ensure position relative wrapper
             const wrapper = document.createElement("span");
+            wrapper.className = "image-album-wrapped";
             wrapper.style.position = "relative";
             wrapper.style.display = "inline-block";
             img.parentNode.insertBefore(wrapper, img);

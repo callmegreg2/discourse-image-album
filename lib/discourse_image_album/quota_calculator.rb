@@ -13,7 +13,9 @@ module ::DiscourseImageAlbum
     end
 
     def can_use_albums?
+      return false if user.blank?
       return false unless SiteSetting.image_album_enabled
+      return false if user.suspended? || user.silenced?
       return true if user.staff?
       user.trust_level >= SiteSetting.image_album_min_trust_level_to_use
     end
@@ -53,12 +55,13 @@ module ::DiscourseImageAlbum
     end
 
     def can_download_zip?
-      return false unless SiteSetting.image_album_enabled
-      return true if user.staff?
+      return false unless can_use_albums?
 
       if override && !override.can_download_zip.nil?
         return override.can_download_zip
       end
+
+      return true if user.admin?
 
       SiteSetting.image_album_enable_whole_album_download
     end
@@ -75,23 +78,25 @@ module ::DiscourseImageAlbum
       (current_bytes_used / (1024.0 * 1024.0)).round(2)
     end
 
-    def can_add_images?(count = 1)
+    def can_add_images?(count = 1, additional_bytes: 0)
       return false unless can_use_albums?
       return true if user.admin?
 
       return false if (current_images_count + count) > max_images
 
       if max_disk_mb > 0
-        current_mb = current_mb_used
-        return false if current_mb >= max_disk_mb
+        max_bytes = max_disk_mb * 1024 * 1024
+        return false if current_bytes_used >= max_bytes || (current_bytes_used + additional_bytes.to_i) > max_bytes
       end
 
       true
     end
 
     def album_has_capacity?(album, additional_count = 1)
-      return true if user.admin?
-      (album.images_count + additional_count) <= max_images_per_album
+      owner = album.user || user
+      return true if owner&.admin?
+      current = [album.images_count.to_i, album.items.count].max
+      (current + additional_count) <= max_images_per_album
     end
 
     def to_h

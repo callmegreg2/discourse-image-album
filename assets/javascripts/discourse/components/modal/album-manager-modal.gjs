@@ -1,5 +1,6 @@
 import Component from "@glimmer/component";
 import { tracked } from "@glimmer/tracking";
+import { on } from "@ember/modifier";
 import { action } from "@ember/object";
 import { service } from "@ember/service";
 import { fn } from "@ember/helper";
@@ -67,10 +68,11 @@ export default class AlbumManagerModal extends Component {
   }
 
   get canDownloadZip() {
-    if (!this.siteSettings.image_album_enable_whole_album_download) {
-      return false;
-    }
-    if (this.quota && this.quota.can_download_zip === false) {
+    if (this.quota && typeof this.quota.can_download_zip === "boolean") {
+      if (!this.quota.can_download_zip) {
+        return false;
+      }
+    } else if (!this.siteSettings.image_album_enable_whole_album_download) {
       return false;
     }
     return Boolean(this.activeAlbum && this.activeAlbum.images_count > 0);
@@ -96,6 +98,87 @@ export default class AlbumManagerModal extends Component {
 
   get otherAlbumsForMove() {
     return this.albums.filter((a) => a.id !== this.activeAlbumId);
+  }
+
+  get canCreateSubAlbums() {
+    return Boolean(this.siteSettings.image_album_allow_sub_albums);
+  }
+
+  get quotaWarning() {
+    return this.quotaPercent > 90;
+  }
+
+  get hasItems() {
+    return this.items.length > 0;
+  }
+
+  get isEmptyItems() {
+    return this.items.length === 0;
+  }
+
+  get hasMultiplePages() {
+    return this.totalPages > 1;
+  }
+
+  get isFirstPage() {
+    return this.page <= 1;
+  }
+
+  get isLastPage() {
+    return this.page >= this.totalPages;
+  }
+
+  get disableInsert() {
+    return !this.hasSelection;
+  }
+
+  get disableMove() {
+    return !this.moveTargetAlbumId;
+  }
+
+  get pageStart() {
+    if (this.totalCount === 0 || this.items.length === 0) {
+      return 0;
+    }
+    return (this.page - 1) * 50 + 1;
+  }
+
+  get pageEnd() {
+    if (this.totalCount === 0 || this.items.length === 0) {
+      return 0;
+    }
+    return Math.min((this.page - 1) * 50 + this.items.length, this.totalCount);
+  }
+
+  get albumNamePlaceholder() {
+    return this.newAlbumIsSubAlbum
+      ? i18n("image_album.modal.sub_album_name_placeholder")
+      : i18n("image_album.modal.album_name_placeholder");
+  }
+
+  get previewTitle() {
+    return this.previewItem?.title || i18n("image_album.modal.preview_title");
+  }
+
+  get isPreviewItemSelected() {
+    return Boolean(this.previewItem && this.isItemSelected(this.previewItem.id));
+  }
+
+  get previewSelectLabel() {
+    return this.isPreviewItemSelected
+      ? "image_album.modal.selected"
+      : "image_album.modal.select";
+  }
+
+  get previewSelectBtnClass() {
+    return this.isPreviewItemSelected
+      ? "btn-small btn-primary"
+      : "btn-small btn-default";
+  }
+
+  @action
+  isActiveAlbum(albumId) {
+    return albumId === this.activeAlbumId;
   }
 
   async initData() {
@@ -525,12 +608,27 @@ export default class AlbumManagerModal extends Component {
   }
 
   @action
-  downloadAlbum() {
+  async downloadAlbum() {
     if (!this.activeAlbumId) {
       return;
     }
-    const downloadUrl = `/image-album/albums/${this.activeAlbumId}/download`;
-    window.open(downloadUrl, "_blank");
+    try {
+      const res = await ajax(
+        `/image-album/albums/${this.activeAlbumId}/prepare-download`,
+        { type: "POST" }
+      );
+      if (res?.download_url) {
+        const link = document.createElement("a");
+        link.href = res.download_url;
+        link.rel = "noopener";
+        link.style.display = "none";
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+      }
+    } catch (e) {
+      popupAjaxError(e);
+    }
   }
 
   <template>
@@ -555,7 +653,7 @@ export default class AlbumManagerModal extends Component {
             <div class="new-album-form" style="padding: 6px; margin-bottom: 8px;">
               <input
                 type="text"
-                placeholder={{if this.newAlbumIsSubAlbum (i18n "image_album.modal.sub_album_name_placeholder") (i18n "image_album.modal.album_name_placeholder")}}
+                placeholder={{this.albumNamePlaceholder}}
                 value={{this.newAlbumName}}
                 {{on "input" this.onNewAlbumNameInput}}
                 style="width: 100%; margin-bottom: 6px;"
@@ -578,11 +676,11 @@ export default class AlbumManagerModal extends Component {
           <ul class="album-tree">
             {{#each this.albums as |album|}}
               <li
-                class="album-tree-item depth-{{album.depth}} {{if (eq album.id this.activeAlbumId) 'active'}}"
+                class="album-tree-item depth-{{album.depth}} {{if (this.isActiveAlbum album.id) 'active'}}"
                 {{on "click" (fn this.selectAlbum album.id)}}
               >
                 <div class="album-name-wrap">
-                  {{#if (eq album.id this.activeAlbumId)}}
+                  {{#if (this.isActiveAlbum album.id)}}
                     {{icon "folder-open"}}
                   {{else}}
                     {{icon "folder"}}
@@ -602,7 +700,7 @@ export default class AlbumManagerModal extends Component {
               </div>
               <div class="progress-bar">
                 <div
-                  class="fill {{if (gt this.quotaPercent 90) 'warning'}}"
+                  class="fill {{if this.quotaWarning 'warning'}}"
                   style="width: {{this.quotaPercent}}%"
                 ></div>
               </div>
@@ -653,12 +751,14 @@ export default class AlbumManagerModal extends Component {
                     @title="image_album.modal.rename_album"
                     class="btn-small btn-flat btn-rename-album"
                   />
-                  <DButton
-                    @icon="plus"
-                    @label="image_album.modal.new_sub_album"
-                    @action={{fn this.openCreateAlbum true}}
-                    class="btn-small btn-flat"
-                  />
+                  {{#if this.canCreateSubAlbums}}
+                    <DButton
+                      @icon="plus"
+                      @label="image_album.modal.new_sub_album"
+                      @action={{fn this.openCreateAlbum true}}
+                      class="btn-small btn-flat"
+                    />
+                  {{/if}}
                   <DButton
                     @icon="trash-can"
                     @action={{this.deleteActiveAlbum}}
@@ -679,7 +779,7 @@ export default class AlbumManagerModal extends Component {
                 />
               {{/if}}
 
-              {{#if (gt this.items.length 0)}}
+              {{#if this.hasItems}}
                 {{#if this.hasSelection}}
                   <DButton
                     @icon="square"
@@ -718,7 +818,7 @@ export default class AlbumManagerModal extends Component {
                   @icon="images"
                   @label="image_album.modal.insert_to_post"
                   @action={{this.insertSelected}}
-                  @disabled={{not this.hasSelection}}
+                  @disabled={{this.disableInsert}}
                   class="btn-small btn-primary"
                 />
               {{/if}}
@@ -737,7 +837,7 @@ export default class AlbumManagerModal extends Component {
               <DButton
                 @label="image_album.modal.confirm_move"
                 @action={{this.executeMove}}
-                @disabled={{not this.moveTargetAlbumId}}
+                @disabled={{this.disableMove}}
                 class="btn-small btn-primary"
               />
             </div>
@@ -748,7 +848,7 @@ export default class AlbumManagerModal extends Component {
               <div style="padding: 40px; text-align: center; color: var(--primary-medium);">
                 {{i18n "image_album.modal.loading"}}
               </div>
-            {{else if (eq this.items.length 0)}}
+            {{else if this.isEmptyItems}}
               <div class="empty-album-state">
                 <div class="empty-icon">{{icon "images"}}</div>
                 <h3>{{i18n "image_album.modal.no_photos"}}</h3>
@@ -800,23 +900,23 @@ export default class AlbumManagerModal extends Component {
               {{#if this.hasSelection}}
                 {{i18n "image_album.modal.selected_count" count=this.selectedCount}}
               {{else}}
-                {{i18n "image_album.modal.page_info" start=1 end=this.items.length total=this.totalCount}}
+                {{i18n "image_album.modal.page_info" start=this.pageStart end=this.pageEnd total=this.totalCount}}
               {{/if}}
             </div>
 
-            {{#if (gt this.totalPages 1)}}
+            {{#if this.hasMultiplePages}}
               <div class="pagination-controls">
                 <DButton
                   @label="image_album.modal.prev_page"
                   @action={{this.prevPage}}
-                  @disabled={{eq this.page 1}}
+                  @disabled={{this.isFirstPage}}
                   class="btn-small btn-flat"
                 />
                 <span>{{i18n "image_album.modal.page_indicator" current=this.page total=this.totalPages}}</span>
                 <DButton
                   @label="image_album.modal.next_page"
                   @action={{this.nextPage}}
-                  @disabled={{eq this.page this.totalPages}}
+                  @disabled={{this.isLastPage}}
                   class="btn-small btn-flat"
                 />
               </div>
@@ -828,7 +928,7 @@ export default class AlbumManagerModal extends Component {
           <div class="image-album-hold-preview" {{on "click" this.closePreview}}>
             <div class="preview-dialog" {{on "click" this.stopPropagation}}>
               <div class="preview-header">
-                <span class="preview-title">{{if this.previewItem.title this.previewItem.title (i18n "image_album.modal.preview_title")}}</span>
+                <span class="preview-title">{{this.previewTitle}}</span>
                 <button type="button" class="btn-close-preview" {{on "click" this.closePreview}}>
                   {{icon "xmark"}}
                 </button>
@@ -845,9 +945,9 @@ export default class AlbumManagerModal extends Component {
                 <div class="preview-actions">
                   <DButton
                     @icon="check"
-                    @label={{if (this.isItemSelected this.previewItem.id) "image_album.modal.selected" "image_album.modal.select"}}
+                    @label={{this.previewSelectLabel}}
                     @action={{fn this.toggleItem this.previewItem.id}}
-                    class="btn-small {{if (this.isItemSelected this.previewItem.id) 'btn-primary' 'btn-default'}}"
+                    class={{this.previewSelectBtnClass}}
                   />
                   {{#if this.isComposerMode}}
                     <DButton

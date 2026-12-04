@@ -59,6 +59,52 @@ RSpec.describe DiscourseImageAlbum::ItemsController, type: :request do
       expect(album_a.reload.images_count).to eq(1)
       expect(DiscourseImageAlbum::ImageAlbumItem.find_by(id: item1.id)).to be_nil
     end
+
+    it "enforces bulk selection limit on destroy_multiple" do
+      SiteSetting.image_album_max_bulk_selection = 2
+      post "/image-album/items/delete.json", params: {
+        item_ids: [1, 2, 3],
+      }
+      expect(response.status).to eq(400)
+    end
+  end
+
+  describe "security and rule enforcement" do
+    it "blocks attaching another user's private unposted upload by upload_id" do
+      other_user = Fabricate(:user)
+      private_upload = Fabricate(:upload, user: other_user, original_filename: "secret.png")
+
+      post "/image-album/albums/#{album_a.id}/items.json", params: {
+        upload_id: private_upload.id,
+      }
+
+      expect(response.status).to eq(403)
+      expect(album_a.reload.images_count).to eq(0)
+    end
+
+    it "enforces image_album_allow_external_hotlinks in items#create" do
+      SiteSetting.image_album_allow_external_hotlinks = false
+
+      post "/image-album/albums/#{album_a.id}/items.json", params: {
+        image_url: "https://example.com/hotlink.png",
+      }
+
+      expect(response.status).to eq(403)
+    end
+
+    it "blocks saving from a post the user cannot view" do
+      other_user = Fabricate(:user)
+      pm_topic = Fabricate(:private_message_topic, user: other_user)
+      pm_post = Fabricate(:post, topic: pm_topic, user: other_user)
+
+      post "/image-album/items/save-from-post.json", params: {
+        album_id: album_a.id,
+        post_id: pm_post.id,
+        image_url: "https://example.com/pm-photo.png",
+      }
+
+      expect(response.status).to eq(403)
+    end
   end
 
   describe "GET /image-album/items/check" do

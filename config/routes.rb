@@ -6,6 +6,7 @@ DiscourseImageAlbum::Engine.routes.draw do
   get "/albums/:id" => "albums#show"
   put "/albums/:id" => "albums#update"
   delete "/albums/:id" => "albums#destroy"
+  post "/albums/:id/prepare-download" => "albums#prepare_download"
   get "/albums/:id/download" => "albums#download"
 
   get "/albums/:album_id/items" => "items#index"

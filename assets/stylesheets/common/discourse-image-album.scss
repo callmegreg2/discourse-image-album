@@ -5,8 +5,7 @@
 // Floating "Add to album" Star Button on forum images
 .cooked {
   .lightbox-wrapper,
-  p > img:not(.avatar):not(.emoji):not(.site-icon),
-  div > img:not(.avatar):not(.emoji):not(.site-icon) {
+  .image-album-wrapped {
     position: relative;
     display: inline-block;
   }
@@ -56,29 +55,6 @@
 
   &:active {
     transform: scale(0.92);
-  }
-}
-
-// Lightbox overlay custom action button
-.mfp-bottom-bar,
-.discourse-lightbox {
-  .lightbox-album-action {
-    margin-left: 12px;
-    background: transparent;
-    border: 1px solid rgba(255, 255, 255, 0.4);
-    color: #ffffff;
-    border-radius: 4px;
-    padding: 3px 8px;
-    font-size: 12px;
-    cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-
-    &:hover {
-      background: var(--tertiary, #0088cc);
-      border-color: var(--tertiary, #0088cc);
-    }
   }
 }
 

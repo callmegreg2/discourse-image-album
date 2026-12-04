@@ -5,6 +5,24 @@ All notable changes to the **Discourse Image Album** plugin will be documented i
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.15-alpha] - 2026-12-04
+
+### Security
+- **Upload & Post Authorization (`AccessControl`)**: Verified `Guardian` visibility for `upload_id`, `post_id`, `source_post_id`, and `source_topic_id` across `ItemsController` (`create`, `save_from_post`, `check`) and `ZipExporter`, blocking enumeration or ZIP exfiltration of private message, restricted category, non-image, and unposted uploads.
+- **URL Validation & Markdown Injection Defense**: Enforced HTTP/HTTPS scheme checks, private/loopback IP blocking (`IPAddr`), max URL length (2048 chars), and URL/alt-text sanitization in `markdown_syntax`.
+- **CSRF-Protected Download Token Flow**: Added `POST /albums/:id/prepare-download` issuing short-lived single-use cache tokens required by `GET /albums/:id/download` (eliminating cross-site `GET` ZIP DoS and supporting subfolder `Discourse.base_path` installs).
+- **Rate Limiting & Staff Audit Logging**: Added rate limiters on album creation/deletion, item addition, status checks, and bulk operations; logged quota override changes via `StaffActionLogger`.
+
+### Quota & Rule Enforcement
+- **Enforced Missing Settings & Limits**: Enforced `image_album_allow_sub_albums` on both backend and UI, `image_album_allow_external_hotlinks` in `ItemsController#create`, and `image_album_max_bulk_selection` in `ItemsController#destroy_multiple`.
+- **Race-Condition & Subtree Depth Fixes**: Added user row locking (`with_lock`) during album/item writes, counted incoming file sizes against `max_disk_mb`, fixed admin cross-owner `user_id` mismatches, validated descendant subtree height when reparenting albums, honored `"Always Deny"` download overrides for staff, and blocked suspended/silenced users.
+
+### Performance & Discourse Compatibility
+- **Fixed `ActiveStorage::Filename` Crash**: Replaced missing Rails ActiveStorage constant in `AlbumsController#download` with Discourse's `FileHelper.sanitize_filename`.
+- **ZIP Exporter FD & Memory Hardening**: Closed `Discourse.store.download` file handles cleanly in `ensure` blocks, enforced single-file size limits prior to reading, verified downloaded image magic bytes via `FastImage`, and bounded filenames.
+- **Eliminated Remaining N+1 & GET Resize Overhead**: Precomputed album tree depths in memory in `AlbumsController#index`, made thumbnail resolution strictly read-only during `GET /items`, added a PostgreSQL functional `md5(image_url)` index migration, and sped up large album deletion.
+- **Modern Discourse Frontend Alignment**: Replaced unimported truth-helper globals (`eq`, `gt`, `not`, `or`) with Glimmer getters and `@ember/modifier` `on`, fixed pagination start/end counters, protected `.d-image-grid` and `.onebox` DOM structures in `decorateCookedElement`, and removed dead Magnific Popup CSS.
+
 ## [0.1.13-alpha] - 2026-11-07
 
 ### Fixed

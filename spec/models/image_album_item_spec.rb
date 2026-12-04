@@ -40,6 +40,32 @@ RSpec.describe DiscourseImageAlbum::ImageAlbumItem, type: :model do
     expect(item.markdown_syntax).to eq("![Nature Shot](https://example.com/photo.jpg)")
   end
 
+  it "rejects unsafe URI schemes and sanitizes markdown syntax" do
+    bad_item = described_class.new(
+      album: album,
+      user: user,
+      image_url: "javascript:alert(1)"
+    )
+    expect(bad_item).not_to be_valid
+
+    item = described_class.create!(
+      album: album,
+      user: user,
+      image_url: "https://example.com/a(1).jpg",
+      title: "Bad [title]"
+    )
+    expect(item.markdown_syntax).to eq("![Bad title](https://example.com/a%281%29.jpg)")
+  end
+
+  it "enforces disk quota including incoming upload filesize" do
+    SiteSetting.image_album_max_disk_quota_mb = 1
+    big_upload = Fabricate(:upload, user: user, original_filename: "huge.png", filesize: 2 * 1024 * 1024)
+
+    item = described_class.new(album: album, user: user, upload: big_upload)
+    expect(item).not_to be_valid
+    expect(item.errors[:base]).to be_present
+  end
+
   describe ".cook_url" do
     it "rewrites S3 / R2 endpoints to S3 CDN URL when configured" do
       SiteSetting.s3_cdn_url = "https://cdn.example.com"
